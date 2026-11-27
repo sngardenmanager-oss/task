@@ -19,7 +19,7 @@ import type { Member } from '@/lib/types';
 import { GoalChart } from './goal-chart';
 import { ModuleSlot } from './goal-modules';
 import { useGoals, type GoalsApi } from './goals-context';
-import { btnCls, Card, ColorDots, dangerCls, Empty, Field, inputCls, Modal, primaryCls, ProgressBar, StatusPill } from './ui';
+import { autoCls, btnCls, Card, ColorDots, dangerCls, Empty, Field, inputCls, Modal, primaryCls, ProgressBar, StatusPill } from './ui';
 
 export const MEASURE_NAMES: Record<KeyResult['measure'], string> = {
   kpi: 'KPI 실적 합산',
@@ -91,7 +91,7 @@ export default function GoalOkr() {
       <div className="flex flex-wrap items-center gap-2">
         {allObjectives.length > 0 && (
           <>
-            <select aria-label="목표 고르기" className={`${inputCls} w-auto max-w-64`} value={onlyId} onChange={(event) => setOnlyId(event.target.value)}>
+            <select aria-label="목표 고르기" className={`${autoCls} max-w-64`} value={onlyId} onChange={(event) => setOnlyId(event.target.value)}>
               <option value="">목표 전체 ({allObjectives.length}개)</option>
               {allObjectives.map((objective) => (
                 <option key={objective.id} value={objective.id}>

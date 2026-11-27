@@ -25,7 +25,7 @@ import { chartCard, goalId, type ChartCard, type GoalLabel, type Kpi } from '@/l
 import { ChartCardView, ChartEditor } from './goal-chart';
 import { ModuleSlot } from './goal-modules';
 import { useGoals, type GoalsApi } from './goals-context';
-import { btnCls, Card, Chip, FySelect, inputCls, NumberCell, StatusPill, TextCell } from './ui';
+import { autoCls, btnCls, Card, Chip, FySelect, NumberCell, StatusPill, TextCell } from './ui';
 
 export default function GoalDashboard() {
   const goals = useGoals();
@@ -53,7 +53,7 @@ export default function GoalDashboard() {
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-2">
-        <select aria-label="KPI 선택" className={`${inputCls} w-auto font-bold`} value={kpi?.id ?? ''} onChange={(event) => setKpiId(event.target.value)}>
+        <select aria-label="KPI 선택" className={`${autoCls} font-bold`} value={kpi?.id ?? ''} onChange={(event) => setKpiId(event.target.value)}>
           {kpis.map((item) => (
             <option key={item.id} value={item.id}>
               {item.name}
@@ -317,7 +317,7 @@ function DailyTable({
     <Card
       title="일자별 기록 · 특이사항"
       actions={
-        <select aria-label="월 선택" className={`${inputCls} w-auto`} value={month} onChange={(event) => setMonth(event.target.value)}>
+        <select aria-label="월 선택" className={autoCls} value={month} onChange={(event) => setMonth(event.target.value)}>
           {months.map((item) => (
             <option key={item} value={item}>
               {item.slice(0, 4)}년 {monthLabel(item)}

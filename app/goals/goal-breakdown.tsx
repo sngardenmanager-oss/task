@@ -21,7 +21,7 @@ import {
 } from '@/lib/goals-calc';
 import { goalId, PALETTE, type BreakdownGroup, type BreakdownItem, type GoalPatchOp } from '@/lib/goals-types';
 import { useGoals, type GoalsApi } from './goals-context';
-import { btnCls, Card, ColorDots, dangerCls, Empty, Field, FySelect, inputCls, Modal, NumberCell, primaryCls } from './ui';
+import { autoCls, btnCls, Card, ColorDots, dangerCls, Empty, Field, FySelect, inputCls, Modal, NumberCell, primaryCls } from './ui';
 
 const BASE_NAMES: Record<BreakdownGroup['base'], string> = {
   visitors: '입장객 전체',
@@ -54,7 +54,7 @@ export default function GoalBreakdown() {
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <FySelect currentStartYear={currentStart} startMonth={config.fyStartMonth} offset={yearOffset} onChange={setYearOffset} />
-        <select aria-label="보기" className={`${inputCls} w-auto`} value={view} onChange={(event) => setView(event.target.value as View)}>
+        <select aria-label="보기" className={autoCls} value={view} onChange={(event) => setView(event.target.value as View)}>
           {(Object.keys(VIEW_NAMES) as View[]).map((item) => (
             <option key={item} value={item}>
               {VIEW_NAMES[item]}
@@ -371,7 +371,7 @@ function DayTable({
     <div className="mt-4 border-t border-[#eef0eb] pt-3">
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <h4 className="text-sm font-black">날짜별 실적 입력</h4>
-        <select aria-label="월 선택" className={`${inputCls} ml-auto w-auto`} value={month} onChange={(event) => setMonth(event.target.value)}>
+        <select aria-label="월 선택" className={`${autoCls} ml-auto`} value={month} onChange={(event) => setMonth(event.target.value)}>
           {months.map((item) => (
             <option key={item} value={item}>
               {item.slice(0, 4)}년 {monthLabel(item)}

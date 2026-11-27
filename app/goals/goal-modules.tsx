@@ -38,7 +38,7 @@ import {
   type SelectOption,
 } from '@/lib/goals-types';
 import { useGoals, type GoalsApi } from './goals-context';
-import { btnCls, Card, ColorDots, dangerCls, Empty, Field, inputCls, Modal, NumberCell, primaryCls, TextCell } from './ui';
+import { autoCls, btnCls, Card, ColorDots, dangerCls, Empty, Field, inputCls, Modal, NumberCell, primaryCls, TextCell } from './ui';
 
 const col = (name: string, type: ModuleColumnType): ModuleColumn => ({ id: goalId('col'), name, type, options: [] });
 
@@ -389,7 +389,7 @@ function ModuleTable({ goals, module }: { goals: GoalsApi; module: GoalModule })
           <select
             key={column.id}
             aria-label={`${column.name} 거르기`}
-            className={`${inputCls} w-auto`}
+            className={autoCls}
             value={filters[column.id] ?? ''}
             onChange={(event) => setFilters({ ...filters, [column.id]: event.target.value })}
           >

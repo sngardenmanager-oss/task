@@ -6,6 +6,8 @@ import { FY_OFFSETS, fyLabel, STATUS_BG, STATUS_COLOR, STATUS_WORD, type Status 
 
 export const inputCls =
   'h-9 w-full min-w-0 rounded-lg border border-[#d8ded4] bg-white px-2 text-sm outline-none focus:border-[#2f6b4f] focus:ring-2 focus:ring-[#2f6b4f]/15 disabled:bg-[#f4f4f0] disabled:text-[#6b756e]';
+/** 내용 너비만큼만 차지하는 고르기 칸 (inputCls의 w-full과 w-auto가 겹치지 않게 따로 둠) */
+export const autoCls = inputCls.replace('w-full', 'w-auto');
 export const btnCls =
   'inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-[#d8ded4] bg-white px-3 text-sm font-bold text-[#34433a] hover:bg-[#f2f4ef] disabled:opacity-50';
 export const primaryCls =
@@ -230,7 +232,7 @@ export function FySelect({
   onChange: (offset: number) => void;
 }) {
   return (
-    <select aria-label="회계연도 선택" className={`${inputCls} w-auto`} value={offset} onChange={(event) => onChange(Number(event.target.value))}>
+    <select aria-label="회계연도 선택" className={autoCls} value={offset} onChange={(event) => onChange(Number(event.target.value))}>
       {FY_OFFSETS.map((item) => (
         <option key={item.offset} value={item.offset}>
           {fyLabel(currentStartYear + item.offset, startMonth)} · {item.name}
