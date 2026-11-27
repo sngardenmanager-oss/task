@@ -10,6 +10,7 @@ import {
   krProgress,
   pad,
   daysInMonth,
+  worst,
   type GoalContext,
   type KrProgress,
 } from '@/lib/goals-calc';
@@ -38,21 +39,74 @@ function fyRange(ctx: GoalContext) {
   return { start: `${months[0]}-01`, end: `${months[11]}-${pad(daysInMonth(months[11]))}` };
 }
 
+const CLOSED_KEY = 'snoopy:goals:okr-closed';
+
+/** 접어 둔 목표 목록 (이 브라우저에만 기억) */
+function readClosed(teamId: string) {
+  try {
+    const raw = window.localStorage.getItem(`${CLOSED_KEY}:${teamId}`);
+    const list = raw ? (JSON.parse(raw) as unknown) : [];
+    return new Set(Array.isArray(list) ? list.filter((item): item is string => typeof item === 'string') : []);
+  } catch {
+    return new Set<string>();
+  }
+}
+
+function writeClosed(teamId: string, closed: Set<string>) {
+  try {
+    window.localStorage.setItem(`${CLOSED_KEY}:${teamId}`, JSON.stringify([...closed]));
+  } catch {
+    // 저장이 막힌 브라우저에서는 이번 화면에서만 기억합니다.
+  }
+}
+
 export default function GoalOkr() {
   const goals = useGoals();
   const [editingObjective, setEditingObjective] = useState<Objective | null>(null);
   const [editingKr, setEditingKr] = useState<KeyResult | null>(null);
   const [showArchived, setShowArchived] = useState(false);
+  const [onlyId, setOnlyId] = useState('');
+  const [closed, setClosed] = useState<Set<string>>(() => (goals ? readClosed(goals.team.id) : new Set()));
   if (!goals?.docs || !goals.ctx) return null;
   const { docs, ctx, isAdmin } = goals;
-  const objectives = Object.values(docs.okr.objectives)
+  const allObjectives = Object.values(docs.okr.objectives)
     .filter((objective) => showArchived || !objective.archived)
     .sort((a, b) => a.order - b.order);
+  const objectives = allObjectives.filter((objective) => !onlyId || objective.id === onlyId);
   const range = fyRange(ctx);
+  const teamId = goals.team.id;
+  const saveClosed = (next: Set<string>) => {
+    setClosed(next);
+    writeClosed(teamId, next);
+  };
+  const toggle = (id: string) => {
+    const next = new Set(closed);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    saveClosed(next);
+  };
   return (
     <div className="space-y-5">
+      <p className="text-sm text-[#5f6d64]">큰 꼭지(목표) → 핵심결과(KR) → 담당자 순서로 나누고, 담당자는 ‘계획 세우기’로 KR에 연결된 일정을 캘린더에 올립니다.</p>
       <div className="flex flex-wrap items-center gap-2">
-        <p className="text-sm text-[#5f6d64]">큰 꼭지(목표) → 핵심결과(KR) → 담당자 순서로 나누고, 담당자는 ‘계획 세우기’로 KR에 연결된 일정을 캘린더에 올립니다.</p>
+        {allObjectives.length > 0 && (
+          <>
+            <select aria-label="목표 고르기" className={`${inputCls} w-auto max-w-64`} value={onlyId} onChange={(event) => setOnlyId(event.target.value)}>
+              <option value="">목표 전체 ({allObjectives.length}개)</option>
+              {allObjectives.map((objective) => (
+                <option key={objective.id} value={objective.id}>
+                  {objective.title}
+                </option>
+              ))}
+            </select>
+            <button type="button" className={btnCls} onClick={() => saveClosed(new Set(allObjectives.map((objective) => objective.id)))}>
+              모두 접기
+            </button>
+            <button type="button" className={btnCls} onClick={() => saveClosed(new Set())}>
+              모두 펼치기
+            </button>
+          </>
+        )}
         <label className="ml-auto flex items-center gap-1.5 text-xs text-[#5f6d64]">
           <input type="checkbox" className="accent-[#2f6b4f]" checked={showArchived} onChange={(event) => setShowArchived(event.target.checked)} />
           보관한 목표 보기
@@ -88,6 +142,8 @@ export default function GoalOkr() {
           goals={goals}
           ctx={ctx}
           objective={objective}
+          open={!closed.has(objective.id)}
+          onToggle={() => toggle(objective.id)}
           onEdit={() => setEditingObjective(objective)}
           onAddKr={() =>
             setEditingKr({
@@ -119,6 +175,8 @@ function ObjectiveCard({
   goals,
   ctx,
   objective,
+  open,
+  onToggle,
   onEdit,
   onAddKr,
   onEditKr,
@@ -126,6 +184,8 @@ function ObjectiveCard({
   goals: GoalsApi;
   ctx: GoalContext;
   objective: Objective;
+  open: boolean;
+  onToggle: () => void;
   onEdit: () => void;
   onAddKr: () => void;
   onEditKr: (kr: KeyResult) => void;
@@ -133,19 +193,33 @@ function ObjectiveCard({
   const krs = Object.values(goals.docs!.okr.krs)
     .filter((kr) => kr.objectiveId === objective.id)
     .sort((a, b) => a.order - b.order);
+  // 접었을 때도 한눈에 보이도록 KR 상태를 모읍니다.
+  const progresses = krs.map((kr) => krProgress(ctx, kr, goals.data.tasks));
+  const ratios = progresses.map((item) => item.ratio).filter((value): value is number => value !== null);
+  const average = ratios.length ? ratios.reduce((sum, value) => sum + Math.min(value, 1), 0) / ratios.length : null;
+  const overall = worst(progresses.map((item) => item.status));
+  const risky = progresses.filter((item) => item.status === 'bad' || item.status === 'warn').length;
   return (
     <section className="overflow-hidden rounded-3xl border border-[#d8ded4] bg-white">
-      <div className="flex flex-wrap items-center gap-2 border-b border-[#eef0eb] p-4" style={{ borderLeft: `6px solid ${objective.color}` }}>
-        <div className="min-w-0">
-          <h3 className="text-lg font-black">
-            {objective.title}
-            {objective.archived && <span className="ml-2 text-xs text-[#8a948d]">(보관)</span>}
-          </h3>
-          <p className="text-xs text-[#6b756e]">
-            {objective.startDate.replace(/-/g, '.')} ~ {objective.endDate.replace(/-/g, '.')}
-            {objective.description ? ` · ${objective.description}` : ''}
-          </p>
-        </div>
+      <div className={`flex flex-wrap items-center gap-2 p-4 ${open ? 'border-b border-[#eef0eb]' : ''}`} style={{ borderLeft: `6px solid ${objective.color}` }}>
+        <button type="button" aria-expanded={open} className="flex min-w-0 flex-1 items-start gap-2 text-left" onClick={onToggle}>
+          {open ? <ChevronDown className="mt-1 size-5 shrink-0" /> : <ChevronRight className="mt-1 size-5 shrink-0" />}
+          <span className="min-w-0">
+            <span className="block text-lg font-black">
+              {objective.title}
+              {objective.archived && <span className="ml-2 text-xs text-[#8a948d]">(보관)</span>}
+            </span>
+            <span className="block text-xs text-[#6b756e]">
+              {objective.startDate.replace(/-/g, '.')} ~ {objective.endDate.replace(/-/g, '.')}
+              {objective.description ? ` · ${objective.description}` : ''}
+            </span>
+          </span>
+        </button>
+        <span className="flex flex-wrap items-center gap-1.5 text-xs text-[#6b756e]">
+          KR {krs.length}개{average !== null ? ` · 평균 진행 ${formatRate(average)}` : ''}
+          {overall !== 'none' && <StatusPill status={overall} />}
+          {risky > 0 && <span className="font-bold text-[#b7791f]">확인 필요 {risky}</span>}
+        </span>
         {goals.isAdmin && (
           <div className="ml-auto flex gap-1.5">
             <button type="button" className={btnCls} onClick={onAddKr}>
@@ -158,12 +232,14 @@ function ObjectiveCard({
           </div>
         )}
       </div>
-      <div className="divide-y divide-[#eef0eb]">
-        {krs.length === 0 && <p className="p-4 text-sm text-[#6b756e]">핵심결과(KR)가 아직 없습니다.</p>}
-        {krs.map((kr) => (
-          <KrRow key={kr.id} goals={goals} ctx={ctx} kr={kr} objective={objective} onEdit={() => onEditKr(kr)} />
-        ))}
-      </div>
+      {open && (
+        <div className="divide-y divide-[#eef0eb]">
+          {krs.length === 0 && <p className="p-4 text-sm text-[#6b756e]">핵심결과(KR)가 아직 없습니다.</p>}
+          {krs.map((kr) => (
+            <KrRow key={kr.id} goals={goals} ctx={ctx} kr={kr} objective={objective} onEdit={() => onEditKr(kr)} />
+          ))}
+        </div>
+      )}
     </section>
   );
 }

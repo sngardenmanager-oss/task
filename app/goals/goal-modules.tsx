@@ -14,6 +14,7 @@ import {
   Eye,
   Plus,
   Save,
+  Tags,
   Trash2,
   X,
 } from 'lucide-react';
@@ -34,6 +35,7 @@ import {
   type ModuleColumnType,
   type ModuleKind,
   type ModuleRow,
+  type SelectOption,
 } from '@/lib/goals-types';
 import { useGoals, type GoalsApi } from './goals-context';
 import { btnCls, Card, ColorDots, dangerCls, Empty, Field, inputCls, Modal, NumberCell, primaryCls, TextCell } from './ui';
@@ -255,7 +257,84 @@ function sortRows(goals: GoalsApi, rows: ModuleRow[], column: ModuleColumn | und
   });
 }
 
+/** 선택 열(분류·상태 등)의 항목을 고칩니다. 지운 항목을 고른 칸은 비웁니다. */
+function OptionsEditor({ goals, module, column, close }: { goals: GoalsApi; module: GoalModule; column: ModuleColumn; close: () => void }) {
+  const [options, setOptions] = useState<SelectOption[]>(column.options.map((option) => ({ ...option })));
+  const update = (id: string, patch: Partial<SelectOption>) => setOptions((current) => current.map((option) => (option.id === id ? { ...option, ...patch } : option)));
+  const move = (index: number, delta: number) =>
+    setOptions((current) => {
+      const next = [...current];
+      const [item] = next.splice(index, 1);
+      next.splice(Math.max(0, Math.min(next.length, index + delta)), 0, item);
+      return next;
+    });
+  return (
+    <Modal title={`${column.name} 항목 편집`} close={close}>
+      <div className="space-y-2">
+        <p className="text-xs text-[#6b756e]">이 표의 ‘{column.name}’ 열에서 고르는 항목입니다. 이름·색·순서를 바꾸거나 새로 추가할 수 있습니다.</p>
+        {options.length === 0 && <Empty>항목이 없습니다. 아래에서 추가하세요.</Empty>}
+        {options.map((option, index) => (
+          <div key={option.id} className="flex flex-wrap items-center gap-2 rounded-2xl border border-[#e5e7e2] bg-white p-2">
+            <input aria-label="항목 이름" className={`${inputCls} w-40 flex-1`} value={option.name} onChange={(event) => update(option.id, { name: event.target.value })} />
+            <ColorDots value={option.color} colors={PALETTE} onChange={(color) => update(option.id, { color })} />
+            <button type="button" aria-label="위로" className="rounded-lg p-1.5 hover:bg-[#f2f4ef]" onClick={() => move(index, -1)}>
+              <ArrowUp className="size-4" />
+            </button>
+            <button type="button" aria-label="아래로" className="rounded-lg p-1.5 hover:bg-[#f2f4ef]" onClick={() => move(index, 1)}>
+              <ArrowDown className="size-4" />
+            </button>
+            <button type="button" aria-label="항목 삭제" className="rounded-lg p-1.5 text-[#b42318] hover:bg-[#fbebeb]" onClick={() => setOptions(options.filter((item) => item.id !== option.id))}>
+              <Trash2 className="size-4" />
+            </button>
+          </div>
+        ))}
+        <button
+          type="button"
+          className={btnCls}
+          onClick={() => setOptions([...options, { id: goalId('opt'), name: `항목 ${options.length + 1}`, color: PALETTE[options.length % PALETTE.length] }])}
+        >
+          <Plus className="size-4" />
+          항목 추가
+        </button>
+        <div className="flex justify-end gap-2 border-t border-[#e5e7e2] pt-3">
+          <button type="button" className={btnCls} onClick={close}>
+            취소
+          </button>
+          <button
+            type="button"
+            className={primaryCls}
+            onClick={() => {
+              const kept = new Set(options.map((option) => option.id));
+              const removed = Object.values(module.rows).filter((row) => {
+                const value = row.cells[column.id];
+                return typeof value === 'string' && !kept.has(value);
+              });
+              const columns = module.columns.map((item) =>
+                item.id === column.id ? { ...item, options: options.map((option) => ({ ...option, name: option.name.trim() || '항목' })) } : item,
+              );
+              void goals.patch(
+                'modules',
+                [
+                  { path: ['modules', module.id, 'columns'], value: columns },
+                  ...removed.slice(0, 250).map((row) => ({ path: ['modules', module.id, 'rows', row.id, 'cells', column.id], value: null })),
+                ],
+                `${column.name} 항목을 저장했습니다.`,
+              );
+              close();
+            }}
+          >
+            저장
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+const NEW_OPTION = '__new__';
+
 function ModuleTable({ goals, module }: { goals: GoalsApi; module: GoalModule }) {
+  const [editingOptions, setEditingOptions] = useState<string | null>(null);
   const [sort, setSort] = useState<{ id: string; dir: 1 | -1 } | null>(null);
   const [search, setSearch] = useState('');
   const [filters, setFilters] = useState<Record<string, string>>({});
@@ -272,8 +351,29 @@ function ModuleTable({ goals, module }: { goals: GoalsApi; module: GoalModule })
       (!query || columns.some((column) => cellText(goals, column, row.cells[column.id]).toLowerCase().includes(query))) &&
       Object.entries(filters).every(([columnId, value]) => !value || row.cells[columnId] === value),
   );
-  const setCell = (rowId: string, columnId: string, value: CellValue) =>
+  const setCell = (rowId: string, columnId: string, value: CellValue) => {
+    if (value === NEW_OPTION) {
+      // 관리자: 칸에서 바로 새 항목을 만들고 그 항목으로 고릅니다.
+      const column = columns.find((item) => item.id === columnId);
+      const name = column ? window.prompt(`${column.name}에 추가할 항목 이름`)?.trim() : '';
+      if (!column || !name) return;
+      const existing = column.options.find((option) => option.name === name);
+      const option = existing ?? { id: goalId('opt'), name: name.slice(0, 40), color: PALETTE[column.options.length % PALETTE.length] };
+      void goals.patch(
+        'modules',
+        [
+          ...(existing
+            ? []
+            : [{ path: ['modules', module.id, 'columns'], value: columns.map((item) => (item.id === columnId ? { ...item, options: [...item.options, option] } : item)) }]),
+          { path: ['modules', module.id, 'rows', rowId, 'cells', columnId], value: option.id },
+        ],
+        existing ? undefined : `‘${option.name}’ 항목을 추가했습니다.`,
+      );
+      return;
+    }
     void goals.patch('modules', [{ path: ['modules', module.id, 'rows', rowId, 'cells', columnId], value: value === '' ? null : value }]);
+  };
+  const optionsColumn = columns.find((column) => column.id === editingOptions);
   const addRow = () => {
     const id = goalId('row');
     void goals.patch('modules', [{ path: ['modules', module.id, 'rows', id], value: { order: Date.now(), cells: {} } }]);
@@ -310,14 +410,27 @@ function ModuleTable({ goals, module }: { goals: GoalsApi; module: GoalModule })
             <tr className="border-b border-[#e5e7e2] text-left text-xs text-[#5f6d64]">
               {columns.map((column) => (
                 <th key={column.id} className="py-2 pr-2">
-                  <button
-                    type="button"
-                    className="inline-flex items-center gap-1 font-bold hover:text-[#26352d]"
-                    onClick={() => setSort(sort?.id === column.id ? (sort.dir === 1 ? { id: column.id, dir: -1 } : null) : { id: column.id, dir: 1 })}
-                  >
-                    {column.name}
-                    {sort?.id === column.id && (sort.dir === 1 ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />)}
-                  </button>
+                  <span className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1 font-bold hover:text-[#26352d]"
+                      onClick={() => setSort(sort?.id === column.id ? (sort.dir === 1 ? { id: column.id, dir: -1 } : null) : { id: column.id, dir: 1 })}
+                    >
+                      {column.name}
+                      {sort?.id === column.id && (sort.dir === 1 ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />)}
+                    </button>
+                    {column.type === 'select' && goals.isAdmin && (
+                      <button
+                        type="button"
+                        aria-label={`${column.name} 항목 편집`}
+                        title="항목 추가·변경"
+                        className="rounded p-0.5 text-[#8a948d] hover:bg-[#eef3ee] hover:text-[#2f6b4f]"
+                        onClick={() => setEditingOptions(column.id)}
+                      >
+                        <Tags className="size-3.5" />
+                      </button>
+                    )}
+                  </span>
                 </th>
               ))}
               <th className="w-8">
@@ -371,6 +484,7 @@ function ModuleTable({ goals, module }: { goals: GoalsApi; module: GoalModule })
           <Plus className="size-4" />행 추가
         </button>
       )}
+      {optionsColumn && <OptionsEditor goals={goals} module={module} column={optionsColumn} close={() => setEditingOptions(null)} />}
     </div>
   );
 }
@@ -422,6 +536,7 @@ function CellInput({
             {item.name}
           </option>
         ))}
+        {goals.isAdmin && <option value={NEW_OPTION}>+ 새 항목 추가…</option>}
       </select>
     );
   }
@@ -739,7 +854,10 @@ export default function GoalLibrary() {
   const templates = Object.values(goals.docs.modules.templates);
   return (
     <div className="space-y-5">
-      <p className="text-sm text-[#5f6d64]">자료실에 붙인 표·기록입니다. 다른 화면에 붙인 모듈도 아래에 모아 보여 줍니다.</p>
+      <p className="text-sm text-[#5f6d64]">
+        자료실에 붙인 표·기록입니다. 다른 화면에 붙인 모듈도 아래에 모아 보여 줍니다.
+        {goals.isAdmin && ' 분류·상태 같은 선택 항목은 열 이름 옆 태그 아이콘이나, 칸에서 ‘+ 새 항목 추가’로 바로 추가·변경할 수 있습니다.'}
+      </p>
       <ModuleSlot slot="goals-library" />
       {elsewhere.length > 0 && (
         <Card title="다른 화면에 붙인 모듈">

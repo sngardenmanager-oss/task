@@ -29,6 +29,10 @@ type MindNode = {
   color: string;
   children: MindNode[];
   refId: string;
+  /** KR·담당자·업무 가지가 속한 KR */
+  krId?: string;
+  /** KR 가지가 속한 목표 */
+  objectiveId?: string;
 };
 
 const NODE_W = 210;
@@ -63,6 +67,7 @@ function taskNode(task: Task, today: string, notes: CanvasNote[]): MindNode {
     color: '#4b5563',
     children: noteNodes(notes, 'task', task.id),
     refId: task.id,
+    krId: task.goalKrId,
   };
 }
 
@@ -93,6 +98,7 @@ function buildTree(goals: GoalsApi, ctx: GoalContext): MindNode {
               color: '#0f766e',
               children,
               refId: memberId,
+              krId: kr.id,
             };
           });
           const others = progress.linked.filter((task) => !owners.some((id) => task.assigneeId === id || task.collaborators.includes(id)));
@@ -106,6 +112,7 @@ function buildTree(goals: GoalsApi, ctx: GoalContext): MindNode {
               color: '#0f766e',
               children: others.map((task) => taskNode(task, ctx.today, notes)),
               refId: '',
+              krId: kr.id,
             });
           return {
             id: `kr:${kr.id}`,
@@ -116,6 +123,8 @@ function buildTree(goals: GoalsApi, ctx: GoalContext): MindNode {
             color: objective.color,
             children: [...memberNodes, ...noteNodes(notes, 'kr', kr.id)],
             refId: kr.id,
+            krId: kr.id,
+            objectiveId: objective.id,
           };
         });
       return {
@@ -181,17 +190,73 @@ function initialCollapsed(root: MindNode) {
   return out;
 }
 
+function nodeIndex(root: MindNode, out = new Map<string, MindNode>()) {
+  out.set(root.id, root);
+  root.children.forEach((child) => nodeIndex(child, out));
+  return out;
+}
+
+/** 끌어서 옮길 수 있는 가지: 업무·메모(입력 권한), KR(관리자) */
+function canDragNode(goals: GoalsApi, node: MindNode) {
+  if (node.kind === 'task' || node.kind === 'note') return goals.canEdit;
+  if (node.kind === 'kr') return goals.isAdmin;
+  return false;
+}
+
+/** 놓을 수 있는 곳: 업무 → 다른 KR(또는 그 KR의 담당자), KR → 다른 목표, 메모 → 다른 목표·KR·업무 */
+function canDropOn(goals: GoalsApi, source: MindNode, target: MindNode) {
+  if (source.id === target.id) return false;
+  if (source.kind === 'task')
+    return (target.kind === 'kr' || (target.kind === 'member' && Boolean(target.krId))) && target.krId !== source.krId;
+  if (source.kind === 'kr') return target.kind === 'objective' && target.refId !== source.objectiveId;
+  if (source.kind === 'note') {
+    const note = goals.docs!.okr.notes[source.refId];
+    if (!note || (target.kind !== 'objective' && target.kind !== 'kr' && target.kind !== 'task')) return false;
+    return !(note.parentKind === target.kind && note.parentId === target.refId);
+  }
+  return false;
+}
+
+/** 옮긴 내용은 목표·KR 탭과 업무에 바로 반영됩니다(같은 저장소를 씀). */
+function moveNode(goals: GoalsApi, source: MindNode, target: MindNode) {
+  if (source.kind === 'task' && target.krId) {
+    goals.setTaskKr(source.refId, target.krId);
+    return;
+  }
+  if (source.kind === 'kr') {
+    void goals.patch('okr', [{ path: ['krs', source.refId, 'objectiveId'], value: target.refId }], `‘${source.title}’ KR을 ‘${target.title}’ 목표로 옮겼습니다.`);
+    return;
+  }
+  if (source.kind === 'note')
+    void goals.patch(
+      'okr',
+      [
+        { path: ['notes', source.refId, 'parentKind'], value: target.kind },
+        { path: ['notes', source.refId, 'parentId'], value: target.refId },
+      ],
+      `메모를 ‘${target.title}’(으)로 옮겼습니다.`,
+    );
+}
+
+type NodeDrag = { id: string; pointerId: number; x: number; y: number; active: boolean };
+type DragView = { id: string; title: string; x: number; y: number; targetId: string | null };
+
 export default function GoalCanvas() {
   const goals = useGoals();
   const [collapsed, setCollapsed] = useState<Set<string> | null>(null);
   const [problemsOnly, setProblemsOnly] = useState(false);
   const [selectedId, setSelectedId] = useState<string>('root');
   const [view, setView] = useState({ x: 24, y: 24, k: 0.85 });
+  const [dragView, setDragView] = useState<DragView | null>(null);
   const drag = useRef<{ x: number; y: number; vx: number; vy: number } | null>(null);
+  const nodeDrag = useRef<NodeDrag | null>(null);
+  const lastDragEnd = useRef(0);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const pinch = useRef<{ distance: number; k: number } | null>(null);
   if (!goals?.ctx || !goals.docs) return null;
   const tree = buildTree(goals, goals.ctx);
+  const nodes = nodeIndex(tree);
+  const dragSource = dragView ? nodes.get(dragView.id) : undefined;
   const closed = collapsed ?? initialCollapsed(tree);
   const placed = layout(tree, closed, problemsOnly);
   const selected = placed.find((item) => item.node.id === selectedId)?.node ?? tree;
@@ -213,8 +278,26 @@ export default function GoalCanvas() {
     });
   }
 
+  /** 손가락·마우스 아래의 가지와, 지금 끄는 가지를 거기 놓을 수 있는지 */
+  function dropTargetAt(clientX: number, clientY: number, sourceId: string) {
+    const hit = document.elementFromPoint(clientX, clientY)?.closest<HTMLElement>('[data-node-id]');
+    const source = nodes.get(sourceId);
+    const target = hit ? nodes.get(hit.dataset.nodeId ?? '') : undefined;
+    return source && target && canDropOn(goals!, source, target) ? target : null;
+  }
+
   function onPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
-    if ((event.target as HTMLElement).closest('button,input,select,textarea')) return;
+    const element = event.target as HTMLElement;
+    const nodeElement = element.closest<HTMLElement>('[data-node-id]');
+    if (nodeElement && !element.closest('[data-toggle]') && !pointers.current.size) {
+      const source = nodes.get(nodeElement.dataset.nodeId ?? '');
+      if (source && canDragNode(goals!, source)) {
+        // 조금 움직여야 끌기로 봅니다(그냥 누르면 선택).
+        nodeDrag.current = { id: source.id, pointerId: event.pointerId, x: event.clientX, y: event.clientY, active: false };
+        return;
+      }
+    }
+    if (element.closest('button,input,select,textarea')) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (pointers.current.size === 2) {
@@ -227,6 +310,23 @@ export default function GoalCanvas() {
   }
 
   function onPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    const pending = nodeDrag.current;
+    if (pending && pending.pointerId === event.pointerId) {
+      if (!pending.active) {
+        if (Math.hypot(event.clientX - pending.x, event.clientY - pending.y) < 6) return;
+        nodeDrag.current = { ...pending, active: true };
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }
+      const rect = event.currentTarget.getBoundingClientRect();
+      setDragView({
+        id: pending.id,
+        title: nodes.get(pending.id)?.title ?? '',
+        x: event.clientX - rect.left,
+        y: event.clientY - rect.top,
+        targetId: dropTargetAt(event.clientX, event.clientY, pending.id)?.id ?? null,
+      });
+      return;
+    }
     if (!pointers.current.has(event.pointerId)) return;
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (pinch.current && pointers.current.size === 2) {
@@ -239,7 +339,27 @@ export default function GoalCanvas() {
     if (start) setView((current) => ({ ...current, x: start.vx + event.clientX - start.x, y: start.vy + event.clientY - start.y }));
   }
 
+  function finishNodeDrag(event: ReactPointerEvent<HTMLDivElement>, drop: boolean) {
+    const pending = nodeDrag.current;
+    if (!pending || pending.pointerId !== event.pointerId) return false;
+    nodeDrag.current = null;
+    if (pending.active) {
+      lastDragEnd.current = event.timeStamp;
+      const source = nodes.get(pending.id);
+      const target = drop ? dropTargetAt(event.clientX, event.clientY, pending.id) : null;
+      if (source && target) moveNode(goals!, source, target);
+      setDragView(null);
+    }
+    return true;
+  }
+
+  function onPointerCancel(event: ReactPointerEvent<HTMLDivElement>) {
+    if (finishNodeDrag(event, false)) return;
+    onPointerUp(event);
+  }
+
   function onPointerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    if (finishNodeDrag(event, true)) return;
     pointers.current.delete(event.pointerId);
     if (pointers.current.size < 2) pinch.current = null;
     if (!pointers.current.size) drag.current = null;
@@ -289,7 +409,7 @@ export default function GoalCanvas() {
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
-          onPointerCancel={onPointerUp}
+          onPointerCancel={onPointerCancel}
           onWheel={onWheel}
         >
           <div className="absolute left-0 top-0 origin-top-left" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})`, width, height }}>
@@ -317,12 +437,28 @@ export default function GoalCanvas() {
             {placed.map((item) => {
               const { node } = item;
               const isSelected = node.id === selected.id;
+              const isTarget = dragView?.targetId === node.id;
+              const canTarget = Boolean(dragSource && canDropOn(goals, dragSource, node));
+              const draggable = canDragNode(goals, node);
               return (
-                <div key={node.id} className="absolute" style={{ left: item.x, top: item.y, width: NODE_W, height: NODE_H }}>
+                <div key={node.id} data-node-id={node.id} className="absolute" style={{ left: item.x, top: item.y, width: NODE_W, height: NODE_H }}>
                   <button
                     type="button"
-                    onClick={() => setSelectedId(node.id)}
-                    className={`flex h-full w-full flex-col justify-center overflow-hidden rounded-xl border-2 px-2.5 text-left shadow-sm ${isSelected ? 'ring-2 ring-[#26352d] ring-offset-1' : ''}`}
+                    onClick={(event) => {
+                      // 끌기를 막 끝낸 직후의 클릭은 선택으로 보지 않습니다.
+                      if (lastDragEnd.current && event.timeStamp - lastDragEnd.current < 400) return;
+                      setSelectedId(node.id);
+                    }}
+                    title={draggable ? '눌러서 보기 · 끌어서 다른 가지로 옮기기' : undefined}
+                    className={`flex h-full w-full flex-col justify-center overflow-hidden rounded-xl border-2 px-2.5 text-left shadow-sm ${draggable ? 'cursor-grab' : ''} ${
+                      isTarget
+                        ? 'ring-4 ring-[#2f6b4f] ring-offset-2'
+                        : canTarget
+                          ? 'outline-dashed outline-2 outline-offset-2 outline-[#2f6b4f]/70'
+                          : isSelected
+                            ? 'ring-2 ring-[#26352d] ring-offset-1'
+                            : ''
+                    } ${dragView?.id === node.id ? 'opacity-40' : ''}`}
                     style={{
                       borderColor: problem(node.status) ? STATUS_COLOR[node.status] : node.kind === 'note' ? '#ead7b8' : '#d8ded4',
                       background: node.kind === 'root' ? '#26352d' : problem(node.status) ? STATUS_BG[node.status] : node.kind === 'note' ? '#fdf6ea' : '#ffffff',
@@ -335,6 +471,7 @@ export default function GoalCanvas() {
                   {item.hasChildren && node.kind !== 'root' && !problemsOnly && (
                     <button
                       type="button"
+                      data-toggle
                       aria-label={item.collapsed ? '펼치기' : '접기'}
                       onClick={() => toggle(node.id)}
                       className="absolute -right-3 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-full border border-[#c9cfc6] bg-white text-xs font-black text-[#34433a] shadow-sm"
@@ -346,9 +483,21 @@ export default function GoalCanvas() {
               );
             })}
           </div>
+          {dragView && (
+            <div
+              className="pointer-events-none absolute z-10 max-w-56 truncate rounded-xl border-2 border-[#2f6b4f] bg-white px-3 py-1.5 text-xs font-black shadow-lg"
+              style={{ left: dragView.x + 12, top: dragView.y + 12 }}
+            >
+              {dragView.title}
+              <span className="block text-[10px] font-bold text-[#5f6d64]">
+                {dragView.targetId ? `‘${nodes.get(dragView.targetId)?.title ?? ''}’에 놓기` : '점선 가지 위에 놓으세요'}
+              </span>
+            </div>
+          )}
         </div>
         <p className="border-t border-[#e5e7e2] bg-white px-3 py-2 text-[11px] text-[#8a948d]">
-          끌어서 이동, 마우스 휠·두 손가락으로 확대. 빨강은 위험, 주황은 주의(페이스 미달·지연 업무·계획 없음)입니다.
+          빈 곳을 끌어서 이동, 마우스 휠·두 손가락으로 확대. 업무·메모·KR은 끌어서 다른 KR·목표(점선)에 놓으면 옮겨지고, 목표·KR 탭에도 바로 반영됩니다. 빨강은 위험,
+          주황은 주의(페이스 미달·지연 업무·계획 없음)입니다.
         </p>
       </div>
       <SidePanel goals={goals} node={selected} />
