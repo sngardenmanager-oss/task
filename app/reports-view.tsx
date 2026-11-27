@@ -34,6 +34,8 @@ import ReportNewsPicker from './report-news-picker';
 import RatioComposition, { DailyVisitorChart } from './report-composition';
 import { JejuReport, JejuImportPanel } from './report-jeju';
 import { PlannerStatus, type PlannerSummary } from './report-planner';
+import { GoalReportBlock } from './goals/goal-links';
+import { ModuleSlot } from './goals/goal-modules';
 import { PLANNER_TEAM_ID, PLANNER_URL } from '@/lib/planner-link';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import type { Member, NewsItem, Task, WorkspaceState } from '@/lib/types';
@@ -1751,6 +1753,8 @@ export default function ReportsView({
         <TabsContent value="metrics" id="report-metrics" className="scroll-mt-44 space-y-4 pt-3">
       <MetricCards report={report} store={store} />
       {!readOnly && <PlannerStatus summary={plannerSummary} />}
+      {!readOnly && <GoalReportBlock />}
+      {!readOnly && <ModuleSlot slot="reports" />}
       <DailyVisitorChart
         rows={readOnly ? report.statistics : store.statistics}
         start={report.config.statsStart}

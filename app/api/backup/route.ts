@@ -24,6 +24,8 @@ import { getSupabaseAdmin, isSupabaseConfigured } from '@/lib/supabase-server';
 import { reportOwnerFor } from '@/lib/team-access';
 import { archiveTasks } from '@/lib/task-archive-store';
 import { listTeams } from '@/lib/team-store';
+import { readGoalDoc } from '@/lib/goals-store';
+import { GOAL_DOC_KINDS, goalsEnabled } from '@/lib/goals-types';
 import {
   readWorkspaceRow,
   readWorkspaceState,
@@ -78,12 +80,18 @@ export async function GET(request: Request) {
     if (teamId) {
       const team = (await listTeams()).find((item) => item.id === teamId);
       if (!team) throw new ApiError('팀을 찾을 수 없습니다.', 404);
-      const [workspace, report] = await Promise.all([
+      const [workspace, report, goals] = await Promise.all([
         readWorkspaceState(team.id),
         readReportRow(team.id),
+        // 목표관리(파크사업팀 전용) 자료도 같은 백업 파일에 담습니다.
+        goalsEnabled(team.id)
+          ? Promise.all(GOAL_DOC_KINDS.map(async (kind) => [kind, (await readGoalDoc(team.id, kind)).value] as const)).then(
+              (entries) => Object.fromEntries(entries),
+            )
+          : Promise.resolve(null),
       ]);
       return Response.json(
-        { team, workspace, reportStore: report?.payload ?? null },
+        { team, workspace, reportStore: report?.payload ?? null, ...(goals ? { goals } : {}) },
         { headers },
       );
     }

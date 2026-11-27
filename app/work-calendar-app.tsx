@@ -43,6 +43,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Target,
   Trash2,
   Upload,
   UserMinus,
@@ -63,6 +64,20 @@ import { afterUserActivation } from '@/app/stay-in-app';
 import TeamSwitcher from '@/app/team-switcher';
 import { LEGACY_TEAM_ID } from '@/lib/team-access';
 import BackupReminder from '@/app/backup-reminder';
+import { GoalsProvider } from '@/app/goals/goals-context';
+import GoalsView from '@/app/goals/goals-view';
+import { ModuleSlot } from '@/app/goals/goal-modules';
+import {
+  DayGoalBadge,
+  GoalCalendarStrip,
+  GoalKrSelect,
+  GoalTeamPanel,
+  monthKeyOf,
+  TaskGoalPanel,
+  useGoalCalendar,
+  type GoalCalendarMode,
+} from '@/app/goals/goal-links';
+import { goalsEnabled } from '@/lib/goals-types';
 import {
   applyDelta,
   deltaAsState,
@@ -98,6 +113,7 @@ import type {
 type View =
   | 'today'
   | 'calendar'
+  | 'goals'
   | 'tasks'
   | 'routines'
   | 'notes'
@@ -116,8 +132,8 @@ type Modal =
   | 'member'
   | 'detail'
   | null;
-/** 새 업무 입력창을 열 때 미리 채울 메인 일정·연결 대상입니다. */
-type TaskDraft = { parentId?: string; linkTargetId?: string };
+/** 새 업무 입력창을 열 때 미리 채울 메인 일정·연결 대상·목표 KR입니다. */
+type TaskDraft = { parentId?: string; linkTargetId?: string; goalKrId?: string };
 /** before: 새 업무를 대상보다 먼저 함, after: 대상 다음에 함, related: 관련 있음 */
 type NewTaskLink = {
   targetId: string;
@@ -166,6 +182,11 @@ const viewMeta: Record<
     label: '캘린더',
     icon: CalendarDays,
     subtitle: '팀 일정을 월간 캘린더로 확인합니다.',
+  },
+  goals: {
+    label: '목표',
+    icon: Target,
+    subtitle: '목표 대비 입장 실적과 연간 목표 배분을 확인합니다.',
   },
   tasks: {
     label: '전체 업무',
@@ -1340,6 +1361,29 @@ export default function WorkCalendarApp({
     openModal('task', { selectedDate: date, selectedTime: time });
   }
 
+  /** 목표관리: 이 KR에 연결된 새 업무(계획) 입력창을 엽니다. */
+  function openCreateTaskForKr(krId: string, date = today) {
+    if (!canEdit) return setToast('댓글 사용자는 업무를 등록할 수 없습니다.');
+    setTaskDraft({ goalKrId: krId });
+    openModal('task', { selectedDate: date, selectedTime: null });
+  }
+
+  /** 목표관리: 업무의 연결 KR을 바꾸거나 풉니다. */
+  function setTaskGoalKr(taskId: string, krId: string | null) {
+    if (!canEdit) return setToast('댓글 사용자는 업무를 수정할 수 없습니다.');
+    updateData(
+      (current) => ({
+        ...current,
+        tasks: current.tasks.map((task) => {
+          if (task.id !== taskId) return task;
+          const { goalKrId: _previous, ...rest } = task;
+          return krId ? { ...rest, goalKrId: krId } : rest;
+        }),
+      }),
+      krId ? '목표 KR에 연결했습니다.' : '목표 KR 연결을 풀었습니다.',
+    );
+  }
+
   function openCreateSubtask(parentId: string) {
     if (!canEdit) return setToast('댓글 사용자는 업무를 등록할 수 없습니다.');
     const parent = data.tasks.find((task) => task.id === parentId);
@@ -2218,6 +2262,17 @@ export default function WorkCalendarApp({
 
   return (
     <CurrentTeamContext.Provider value={team}>
+    <GoalsProvider
+      team={team}
+      actor={actor}
+      data={data}
+      accessToken={accessToken}
+      openTask={openTask}
+      planForKr={openCreateTaskForKr}
+      addTask={(task) => saveNewTask(task)}
+      setTaskKr={setTaskGoalKr}
+      notify={setToast}
+    >
     <main className="min-h-screen bg-[#f5f3ec] text-[#26352d]">
       <header className="sticky top-0 z-40 flex h-16 items-center justify-between border-b border-[#d8ded4] bg-[#fbfaf5]/95 px-4 backdrop-blur md:px-7">
         <div className="flex items-center gap-3">
@@ -2429,6 +2484,7 @@ export default function WorkCalendarApp({
               accessToken={accessToken}
             />
           )}
+          {view === 'goals' && <GoalsView />}
           {view === 'tasks' && (
             <TasksView
               data={data}
@@ -2465,7 +2521,13 @@ export default function WorkCalendarApp({
               markDeleted={(id) => deletedIdsRef.current.add(id)}
             />
           )}
+          {view === 'notes' && (
+            <div className="mt-5">
+              <ModuleSlot slot="notes" />
+            </div>
+          )}
           {view === 'team' && <TeamView data={data} openTask={openTask} />}
+          {view === 'team' && <GoalTeamPanel />}
           {view === 'news' && (
             <NewsView
               news={newsItems}
@@ -2688,6 +2750,7 @@ export default function WorkCalendarApp({
         </output>
       )}
     </main>
+    </GoalsProvider>
     </CurrentTeamContext.Provider>
   );
 }
@@ -2726,9 +2789,12 @@ function SidebarContent({
   openCreateTask: () => void;
   teamSwitcher: ReactNode;
 }) {
+  // 목표 탭은 목표관리를 쓰는 팀(파크사업팀)에만 보입니다.
+  const goalsOn = goalsEnabled(useCurrentTeam()?.id);
   const items: View[] = [
     'today',
     'calendar',
+    ...(goalsOn ? (['goals'] as View[]) : []),
     'tasks',
     'routines',
     'notes',
@@ -3415,7 +3481,7 @@ function TodayCalendarWidget({
 
 function CalendarView({
   data,
-  tasks,
+  tasks: allTasks,
   month,
   setMonth,
   openTask,
@@ -3439,6 +3505,10 @@ function CalendarView({
   const [expandedDate, setExpandedDate] = useState<string | null>(null);
   const [subscribing, setSubscribing] = useState(false);
   const [viewMode, setViewMode] = useState<'month' | 'week'>('month');
+  // 목표관리(파크사업팀 전용): 목표 진행 막대, '목표 보기' 색·거르기, 날짜 칸 입장 수. 다른 팀은 null.
+  const [goalMode, setGoalMode] = useState<GoalCalendarMode>({ on: false, objectiveId: '', krId: '', assigneeId: '' });
+  const goalCal = useGoalCalendar(goalMode);
+  const tasks = goalCal ? goalCal.filter(allTasks) : allTasks;
   const year = month.getFullYear();
   const monthIndex = month.getMonth();
   const days = new Date(year, monthIndex + 1, 0).getDate();
@@ -3539,6 +3609,13 @@ function CalendarView({
           </Button>
         </div>
       </div>
+      {goalCal && (
+        <GoalCalendarStrip
+          month={monthKeyOf(viewMode === 'month' ? month : weekStart)}
+          mode={goalMode}
+          setMode={setGoalMode}
+        />
+      )}
       {viewMode === 'week' ? (
         <WeekCalendarGrid
           data={data}
@@ -3617,6 +3694,11 @@ function CalendarView({
                             >
                               {day}
                             </span>
+                            {goalCal && (
+                              <span className="absolute left-7 top-1.5">
+                                <DayGoalBadge value={goalCal.dayValue(date)} hasNote={goalCal.hasNote(date)} />
+                              </span>
+                            )}
                             <div className="mt-[78px] space-y-1">
                               {routines.map((routine) => {
                                 const category = data.categories.find(
@@ -3664,6 +3746,7 @@ function CalendarView({
                     const category = data.categories.find(
                       (item) => item.id === task.categoryId,
                     );
+                    const goalStyle = goalCal?.barStyle(task);
                     return (
                       <button
                         key={`${task.id}-${weekIndex}`}
@@ -3676,7 +3759,10 @@ function CalendarView({
                           marginTop: `${38 + lane * 24}px`,
                           marginLeft: start === 0 ? 0 : 2,
                           marginRight: end === 6 ? 0 : 2,
-                          background: taskBarBackground(task, category?.color),
+                          background:
+                            goalStyle?.background ??
+                            taskBarBackground(task, category?.color),
+                          opacity: goalStyle?.opacity,
                           boxShadow: isMainTask(data.tasks, task.id)
                             ? 'inset 0 0 0 2px #f2cf6b'
                             : undefined,
@@ -6822,6 +6908,7 @@ function TaskForm({
       comments: [],
       createdBy: actor.id,
       createdAt: new Date().toISOString(),
+      ...(formText(form, 'goalKrId') ? { goalKrId: formText(form, 'goalKrId') } : {}),
     }, link);
     close();
   }
@@ -6969,6 +7056,7 @@ function TaskForm({
             </select>
           </Field>
         </div>
+        <GoalKrSelect defaultValue={draft.goalKrId} />
         <Field label="설명">
           <textarea
             name="description"
@@ -8092,6 +8180,7 @@ function TaskDetail({
             </a>
           </p>
         )}
+        <TaskGoalPanel task={task} canEdit={canEdit} />
         {task.checklist.length > 0 && (
           <section>
             <h3 className="mb-2 text-sm font-black">체크리스트</h3>

@@ -146,6 +146,8 @@ export type Task = {
   links?: TaskLink[];
   /** 경영플래너 액션 카드에서 만든 업무면 그 액션 번호 */
   planActionId?: string;
+  /** 목표관리(파크사업팀 전용)의 연결된 핵심결과(KR) id. 다른 팀 업무에는 비어 있습니다. */
+  goalKrId?: string;
   createdBy: string;
   createdAt: string;
 };
