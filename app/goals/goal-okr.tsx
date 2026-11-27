@@ -14,7 +14,7 @@ import {
   type GoalContext,
   type KrProgress,
 } from '@/lib/goals-calc';
-import { chartCard, goalId, PALETTE, type CanvasNote, type KeyResult, type Objective } from '@/lib/goals-types';
+import { chartCard, goalId, PALETTE, type CanvasNote, type GoalPatchOp, type KeyResult, type Objective } from '@/lib/goals-types';
 import type { Member } from '@/lib/types';
 import { GoalChart } from './goal-chart';
 import { ModuleSlot } from './goal-modules';
@@ -31,6 +31,15 @@ export const NOTE_KINDS: Record<CanvasNote['kind'], string> = { cause: '원인',
 
 export function memberNames(members: Member[], ids: string[]) {
   return ids.map((id) => members.find((member) => member.id === id)?.name ?? '').filter(Boolean);
+}
+
+/** 목표·KR을 지울 때: 연결된 업무는 남기고 연결만 풀며, 그 가지에 붙은 캔버스 메모는 지울 변경 목록으로 돌려줍니다. */
+function releaseLinks(goals: GoalsApi, objectiveId: string | null, krIds: string[]): GoalPatchOp[] {
+  const ids = new Set(krIds);
+  for (const task of goals.data.tasks) if (task.goalKrId && ids.has(task.goalKrId)) goals.setTaskKr(task.id, null);
+  return Object.values(goals.docs!.okr.notes)
+    .filter((note) => (note.parentKind === 'kr' && ids.has(note.parentId)) || (note.parentKind === 'objective' && note.parentId === objectiveId))
+    .map((note) => ({ path: ['notes', note.id], value: null }));
 }
 
 function fyRange(ctx: GoalContext) {
@@ -483,7 +492,11 @@ function ObjectiveEditor({ goals, objective, close }: { goals: GoalsApi; objecti
                 if (!window.confirm(`'${objective.title}' 목표와 KR ${krIds.length}개를 삭제할까요? 연결된 업무는 남고 연결만 풀립니다.`)) return;
                 void goals.patch(
                   'okr',
-                  [{ path: ['objectives', objective.id], value: null }, ...krIds.map((id) => ({ path: ['krs', id], value: null }))],
+                  [
+                    { path: ['objectives', objective.id], value: null },
+                    ...krIds.map((id) => ({ path: ['krs', id], value: null })),
+                    ...releaseLinks(goals, objective.id, krIds),
+                  ],
                   '목표를 삭제했습니다.',
                 );
                 close();
@@ -616,7 +629,7 @@ function KrEditor({ goals, kr, close }: { goals: GoalsApi; kr: KeyResult; close:
               className={dangerCls}
               onClick={() => {
                 if (!window.confirm(`'${kr.title}' KR을 삭제할까요? 연결된 업무는 남고 연결만 풀립니다.`)) return;
-                void goals.patch('okr', [{ path: ['krs', kr.id], value: null }], 'KR을 삭제했습니다.');
+                void goals.patch('okr', [{ path: ['krs', kr.id], value: null }, ...releaseLinks(goals, null, [kr.id])], 'KR을 삭제했습니다.');
                 close();
               }}
             >
