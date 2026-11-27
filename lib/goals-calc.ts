@@ -74,9 +74,23 @@ export function fyMonths(startYear: number, startMonth: number) {
   return Array.from({ length: 12 }, (_, index) => addMonths(first, index));
 }
 
-export function fyLabel(startYear: number, startMonth: number) {
-  return startMonth === 1 ? `${startYear}년` : `FY${startYear} (${startYear}.${pad(startMonth)}~${startYear + 1}.${pad(startMonth - 1)})`;
+/** 회계연도 이름(숫자). 끝나는 해를 붙입니다. 12월 시작이면 2025.12~2026.11 = FY2026 */
+export function fyName(startYear: number, startMonth: number) {
+  return startMonth === 1 ? startYear : startYear + 1;
 }
+
+export function fyLabel(startYear: number, startMonth: number) {
+  const end = startMonth === 1 ? `${startYear}.12` : `${startYear + 1}.${pad(startMonth - 1)}`;
+  return `FY${fyName(startYear, startMonth)} (${startYear}.${pad(startMonth)}~${end})`;
+}
+
+/** 연도 고르기 칸에 쓰는 이름: 전년도·올해·다음 해·그다음 해 */
+export const FY_OFFSETS: { offset: number; name: string }[] = [
+  { offset: -1, name: '전년도' },
+  { offset: 0, name: '올해' },
+  { offset: 1, name: '다음 해' },
+  { offset: 2, name: '그다음 해' },
+];
 
 export function monthLabel(month: string) {
   return `${Number(month.slice(5, 7))}월`;
@@ -162,8 +176,62 @@ export function breakdownRow(ctx: GoalContext, group: BreakdownGroup, period: st
   };
 }
 
+/** 입장 구성의 기준 합계와 같은 자동 수집 KPI (예: 내국인 구성 → 내국인 입장 KPI) */
+export function baseKpiOf(ctx: GoalContext, group: BreakdownGroup): Kpi | null {
+  if (group.base === 'manual') return null;
+  const kpis = Object.values(ctx.docs.config.kpis).filter((kpi) => kpi.source === 'auto' && kpi.metric === group.base);
+  return kpis.find((kpi) => kpi.id === group.base) ?? kpis.find((kpi) => kpi.active) ?? kpis[0] ?? null;
+}
+
+export type BreakdownTargetRow = {
+  month: string;
+  /** 기준 합계 목표 */
+  base: number | null;
+  /** true: 합계 목표를 따로 넣지 않아 항목 목표를 더한 값 */
+  baseFromItems: boolean;
+  values: Record<string, number | null>;
+  over: boolean;
+};
+
+/**
+ * 입장 구성 한 달의 목표.
+ * - 합계 목표(현황판 월별 목표와 같은 값)가 있으면: 나머지 칸 목표 = 합계 − 입력한 항목 목표
+ * - 합계 목표가 없으면: 모든 항목 목표를 직접 넣고, 합계 = 항목 목표의 합
+ */
+export function breakdownTargetRow(ctx: GoalContext, group: BreakdownGroup, month: string): BreakdownTargetRow {
+  const entered = ctx.docs.data.breakdownTargets[group.id]?.[month] ?? {};
+  const baseKpi = baseKpiOf(ctx, group);
+  const direct = group.base === 'manual' ? (entered.__base ?? null) : baseKpi ? (ctx.docs.data.targets[baseKpi.id]?.[month] ?? null) : null;
+  const values: Record<string, number | null> = {};
+  let enteredSum = 0;
+  let anyEntered = false;
+  for (const item of group.items) {
+    if (item.remainder) continue;
+    const value = entered[item.id];
+    values[item.id] = value ?? null;
+    if (value !== undefined) {
+      enteredSum += value;
+      anyEntered = true;
+    }
+  }
+  const remainder = group.items.find((item) => item.remainder);
+  if (direct !== null) {
+    if (remainder) values[remainder.id] = anyEntered ? direct - enteredSum : null;
+    return { month, base: direct, baseFromItems: false, values, over: enteredSum > direct };
+  }
+  if (remainder) {
+    const value = entered[remainder.id];
+    values[remainder.id] = value ?? null;
+    if (value !== undefined) {
+      enteredSum += value;
+      anyEntered = true;
+    }
+  }
+  return { month, base: anyEntered ? enteredSum : null, baseFromItems: true, values, over: false };
+}
+
 /** 입장 구성 항목의 월 합계. 일 단위 구성이면 그 달의 날짜 값을 더합니다. */
-function breakdownMonth(ctx: GoalContext, group: BreakdownGroup, itemId: string, month: string) {
+export function breakdownMonth(ctx: GoalContext, group: BreakdownGroup, itemId: string, month: string) {
   if (group.granularity === 'month') return breakdownRow(ctx, group, month).values[itemId] ?? null;
   let total = 0;
   let any = false;
@@ -204,8 +272,32 @@ export function kpiHasDaily(ctx: GoalContext, kpi: Kpi) {
   return ctx.docs.config.breakdowns[kpi.breakdownGroupId]?.granularity === 'day';
 }
 
+/**
+ * KPI의 월 목표. 직접 넣은 목표가 먼저이고, 없으면 입장 구성 목표에서 가져옵니다.
+ * - 입장 구성 항목 KPI(예: 내국인 온라인): 그 항목의 목표
+ * - 자동 수집 KPI(예: 내국인 입장): 같은 기준의 입장 구성에서 항목 목표를 모두 넣었을 때 그 합
+ */
 export function kpiTarget(ctx: GoalContext, kpi: Kpi, month: string): number | null {
-  return ctx.docs.data.targets[kpi.id]?.[month] ?? null;
+  const direct = ctx.docs.data.targets[kpi.id]?.[month];
+  if (direct !== undefined) return direct;
+  const groups = Object.values(ctx.docs.config.breakdowns).filter((group) => group.active);
+  if (kpi.source === 'breakdown') {
+    const group = kpi.breakdownGroupId ? ctx.docs.config.breakdowns[kpi.breakdownGroupId] : undefined;
+    return group && kpi.breakdownItemId ? (breakdownTargetRow(ctx, group, month).values[kpi.breakdownItemId] ?? null) : null;
+  }
+  if (kpi.source === 'auto') {
+    for (const group of groups.sort((a, b) => a.order - b.order)) {
+      if (group.base !== kpi.metric || baseKpiOf(ctx, group)?.id !== kpi.id) continue;
+      const row = breakdownTargetRow(ctx, group, month);
+      if (row.baseFromItems && row.base !== null) return row.base;
+    }
+  }
+  return null;
+}
+
+/** 현황판 월별 표에서 목표 칸에 '구성 합계'로 보여 줄지 */
+export function kpiTargetFromBreakdown(ctx: GoalContext, kpi: Kpi, month: string) {
+  return ctx.docs.data.targets[kpi.id]?.[month] === undefined && kpiTarget(ctx, kpi, month) !== null;
 }
 
 /** 하루 목표 = 그 달 목표를 날짜 수로 나눈 값 */

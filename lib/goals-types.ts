@@ -109,6 +109,8 @@ export type GoalsData = {
   manual: Record<string, Record<string, number>>;
   /** breakdown[구성 id][기간]['__base' | 항목 id] = 입력 값. 기간은 'YYYY-MM' 또는 'YYYY-MM-DD' */
   breakdown: Record<string, Record<string, Record<string, number>>>;
+  /** breakdownTargets[구성 id]['YYYY-MM']['__base' | 항목 id] = 그 달 항목별 목표 (실적과 같은 항목으로 나눔) */
+  breakdownTargets: Record<string, Record<string, Record<string, number>>>;
   /** periodLabels['YYYY-MM' | 'YYYY-MM-DD'] = 라벨 id 목록 */
   periodLabels: Record<string, string[]>;
   dayNotes: Record<string, string>;
@@ -275,7 +277,8 @@ export function defaultConfig(): GoalsConfig {
     extra: Partial<Kpi>,
   ): Kpi => ({ id, name, unit, source: 'auto', aggregate: 'sum', order, active: true, ...extra });
   return {
-    fyStartMonth: 1,
+    // 기본: 12월 시작 (2025.12~2026.11 = FY2026). 설정에서 바꾸면 모든 연도가 같이 바뀝니다.
+    fyStartMonth: 12,
     thresholds: { good: 0.95, warn: 0.9 },
     primaryKpiId: 'visitors',
     labels: Object.fromEntries(
@@ -359,7 +362,7 @@ export function chartCard(
 }
 
 export function defaultData(): GoalsData {
-  return { targets: {}, manual: {}, breakdown: {}, periodLabels: {}, dayNotes: {}, monthMemos: {} };
+  return { targets: {}, manual: {}, breakdown: {}, breakdownTargets: {}, periodLabels: {}, dayNotes: {}, monthMemos: {} };
 }
 
 export function defaultOkr(): GoalsOkr {
@@ -571,17 +574,22 @@ export function normalizeData(value: unknown): GoalsData {
       if (ID.test(key)) out[key] = numberMap(inner, MONTH);
     return out;
   };
-  const breakdown: GoalsData['breakdown'] = {};
-  for (const [groupId, periods] of Object.entries(obj(raw.breakdown))) {
-    if (!ID.test(groupId)) continue;
-    const out: Record<string, Record<string, number>> = {};
-    for (const [period, cells] of Object.entries(obj(periods)))
-      if (MONTH.test(period) || DAY.test(period)) {
-        const values = numberMap(cells, ID);
-        if (Object.keys(values).length) out[period] = values;
-      }
-    breakdown[groupId] = out;
-  }
+  const groupValues = (source: unknown, allowDays: boolean) => {
+    const result: GoalsData['breakdown'] = {};
+    for (const [groupId, periods] of Object.entries(obj(source))) {
+      if (!ID.test(groupId)) continue;
+      const out: Record<string, Record<string, number>> = {};
+      for (const [period, cells] of Object.entries(obj(periods)))
+        if (MONTH.test(period) || (allowDays && DAY.test(period))) {
+          const values = numberMap(cells, ID);
+          if (Object.keys(values).length) out[period] = values;
+        }
+      if (Object.keys(out).length) result[groupId] = out;
+    }
+    return result;
+  };
+  const breakdown = groupValues(raw.breakdown, true);
+  const breakdownTargets = groupValues(raw.breakdownTargets, false);
   const periodLabels: GoalsData['periodLabels'] = {};
   for (const [period, list] of Object.entries(obj(raw.periodLabels)))
     if (MONTH.test(period) || DAY.test(period)) {
@@ -598,6 +606,7 @@ export function normalizeData(value: unknown): GoalsData {
     targets: nested(raw.targets),
     manual: nested(raw.manual),
     breakdown,
+    breakdownTargets,
     periodLabels,
     dayNotes: texts(raw.dayNotes, DAY),
     monthMemos: texts(raw.monthMemos, MONTH),

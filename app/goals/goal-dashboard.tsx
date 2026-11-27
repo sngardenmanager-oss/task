@@ -4,7 +4,6 @@ import { useState } from 'react';
 import { Plus, RefreshCw } from 'lucide-react';
 import {
   addMonths,
-  fyLabel,
   fyStartYear,
   formatNumber,
   formatRate,
@@ -13,6 +12,7 @@ import {
   kpiMonthActual,
   kpiSummary,
   kpiTarget,
+  kpiTargetFromBreakdown,
   monthDays,
   monthLabel,
   monthOf,
@@ -25,7 +25,7 @@ import { chartCard, goalId, type ChartCard, type GoalLabel, type Kpi } from '@/l
 import { ChartCardView, ChartEditor } from './goal-chart';
 import { ModuleSlot } from './goal-modules';
 import { useGoals, type GoalsApi } from './goals-context';
-import { btnCls, Card, Chip, inputCls, NumberCell, StatusPill, TextCell } from './ui';
+import { btnCls, Card, Chip, FySelect, inputCls, NumberCell, StatusPill, TextCell } from './ui';
 
 export default function GoalDashboard() {
   const goals = useGoals();
@@ -60,11 +60,7 @@ export default function GoalDashboard() {
             </option>
           ))}
         </select>
-        <select aria-label="연도 선택" className={`${inputCls} w-auto`} value={yearOffset} onChange={(event) => setYearOffset(Number(event.target.value))}>
-          <option value={-1}>{fyLabel(startYear - yearOffset - 1, config.fyStartMonth)}</option>
-          <option value={0}>{fyLabel(startYear - yearOffset, config.fyStartMonth)} (올해)</option>
-          <option value={1}>{fyLabel(startYear - yearOffset + 1, config.fyStartMonth)}</option>
-        </select>
+        <FySelect currentStartYear={startYear - yearOffset} startMonth={config.fyStartMonth} offset={yearOffset} onChange={setYearOffset} />
         <button type="button" className={btnCls} onClick={() => void goals.reload()} disabled={goals.loading}>
           <RefreshCw className={`size-4 ${goals.loading ? 'animate-spin' : ''}`} />
           새로고침
@@ -252,9 +248,11 @@ function MonthlyTable({ goals, ctx, kpi, months }: { goals: GoalsApi; ctx: GoalC
                     {month.slice(0, 4)}.{month.slice(5, 7)}
                   </td>
                   <td className="py-1.5 pr-2">
+                    {/* 직접 넣은 목표가 없으면 입장 구성 목표에서 계산한 값을 흐리게 보여 줍니다(입력하면 직접 목표가 우선). */}
                     <NumberCell
                       label={`${month} 목표`}
-                      value={target}
+                      value={docs.data.targets[kpi.id]?.[month] ?? null}
+                      placeholder={kpiTargetFromBreakdown(ctx, kpi, month) ? `${formatNumber(target)} (구성)` : undefined}
                       disabled={!goals.isAdmin}
                       onCommit={(value) => void goals.patch('data', [{ path: ['targets', kpi.id, month], value }])}
                     />

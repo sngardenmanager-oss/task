@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
-import { STATUS_BG, STATUS_COLOR, STATUS_WORD, type Status } from '@/lib/goals-calc';
+import { FY_OFFSETS, fyLabel, STATUS_BG, STATUS_COLOR, STATUS_WORD, type Status } from '@/lib/goals-calc';
 
 export const inputCls =
   'h-9 w-full min-w-0 rounded-lg border border-[#d8ded4] bg-white px-2 text-sm outline-none focus:border-[#2f6b4f] focus:ring-2 focus:ring-[#2f6b4f]/15 disabled:bg-[#f4f4f0] disabled:text-[#6b756e]';
@@ -71,6 +71,7 @@ export function NumberCell({
   placeholder,
   className = '',
   label,
+  compact = false,
 }: {
   value: number | null | undefined;
   onCommit: (value: number | null) => void;
@@ -78,6 +79,8 @@ export function NumberCell({
   placeholder?: string;
   className?: string;
   label: string;
+  /** 표 안에서 쓰는 낮은 칸 */
+  compact?: boolean;
 }) {
   const shown = value === null || value === undefined ? '' : String(value);
   const [draft, setDraft] = useState<string | null>(null);
@@ -104,7 +107,7 @@ export function NumberCell({
         if (event.key === 'Enter') (event.target as HTMLInputElement).blur();
         if (event.key === 'Escape') setDraft(null);
       }}
-      className={`${inputCls} text-right tabular-nums ${className}`}
+      className={`${compact ? inputCls.replace('h-9', 'h-7').replace('text-sm', 'text-xs') : inputCls} text-right tabular-nums ${className}`}
     />
   );
 }
@@ -211,6 +214,29 @@ export function ColorDots({ value, onChange, colors }: { value: string; onChange
         />
       ))}
     </div>
+  );
+}
+
+/** 회계연도 고르기 (전년도·올해·다음 해·그다음 해). 이름은 설정의 시작 월을 따라 자동으로 바뀝니다. */
+export function FySelect({
+  currentStartYear,
+  startMonth,
+  offset,
+  onChange,
+}: {
+  currentStartYear: number;
+  startMonth: number;
+  offset: number;
+  onChange: (offset: number) => void;
+}) {
+  return (
+    <select aria-label="회계연도 선택" className={`${inputCls} w-auto`} value={offset} onChange={(event) => onChange(Number(event.target.value))}>
+      {FY_OFFSETS.map((item) => (
+        <option key={item.offset} value={item.offset}>
+          {fyLabel(currentStartYear + item.offset, startMonth)} · {item.name}
+        </option>
+      ))}
+    </select>
   );
 }
 

@@ -20,11 +20,14 @@ export default function GoalSettings() {
     <div className="space-y-5">
       <Card title="기준">
         <div className="grid gap-4 sm:grid-cols-3">
-          <Field label="회계연도 시작 월" hint={`지금 연도: ${fyLabel(fyStartYear(goals.ctx.today, config.fyStartMonth), config.fyStartMonth)} · 경영플래너와 같게 맞춥니다.`}>
+          <Field
+            label="회계연도 시작 월"
+            hint={`올해: ${fyLabel(fyStartYear(goals.ctx.today, config.fyStartMonth), config.fyStartMonth)}. FY 이름은 끝나는 해를 따릅니다. 바꾸면 전년도·다음 해·그다음 해도 같이 바뀝니다.`}
+          >
             <select className={inputCls} value={config.fyStartMonth} onChange={(event) => save(['fyStartMonth'], Number(event.target.value), '회계연도 시작 월을 바꿨습니다.')}>
               {Array.from({ length: 12 }, (_, index) => index + 1).map((month) => (
                 <option key={month} value={month}>
-                  {month}월
+                  {month}월 시작 → {fyLabel(fyStartYear(goals.ctx!.today, month), month)}
                 </option>
               ))}
             </select>

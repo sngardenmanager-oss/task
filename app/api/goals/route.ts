@@ -98,7 +98,7 @@ function opProblem(kind: GoalDocKind, op: GoalPatchOp, ctx: TeamContext, okr: Go
   const [root, id, field] = op.path;
   if (kind === 'config') return isAdmin ? null : '목표관리 설정은 관리자만 바꿀 수 있습니다.';
   if (kind === 'data') {
-    if (root === 'targets') return isAdmin ? null : '목표 수치는 관리자만 입력할 수 있습니다.';
+    if (root === 'targets' || root === 'breakdownTargets') return isAdmin ? null : '목표 수치는 관리자만 입력할 수 있습니다.';
     return ['manual', 'breakdown', 'periodLabels', 'dayNotes', 'monthMemos'].includes(root)
       ? null
       : '바꿀 수 없는 항목입니다.';
