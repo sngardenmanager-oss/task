@@ -12,19 +12,23 @@ const outputArgument = process.argv.find((value) =>
 );
 const smokeOutput = outputArgument?.slice('--smoke-output='.length);
 const defaultProfile = process.env.USERPROFILE || 'C:\\Users\\hanji';
-const newsFolder =
-  process.env.SNOOPY_NEWS_FOLDER ||
-  path.join(
-    defaultProfile,
-    'Documents',
-    '한지원 저장소',
-    '뉴스크롤링',
-    '뉴스모음',
-  );
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const KOREA_UTC_OFFSET_MS = 9 * 60 * 60 * 1000;
-const dashboardDataPath = path.join(newsFolder, '_dashboard_data.json');
+
+// 문서 폴더는 PC마다 위치가 다르다(OneDrive 백업을 켜면 OneDrive\문서로 옮겨진다).
+// 윈도우가 알려주는 실제 문서 폴더를 먼저 보고, 없으면 기본 위치를 본다.
+function findDashboardDataPath() {
+  const folders = process.env.SNOOPY_NEWS_FOLDER
+    ? [process.env.SNOOPY_NEWS_FOLDER]
+    : [app.getPath('documents'), path.join(defaultProfile, 'Documents')].map(
+        (documents) =>
+          path.join(documents, '한지원 저장소', '뉴스크롤링', '뉴스모음'),
+      );
+  return folders
+    .map((folder) => path.join(folder, '_dashboard_data.json'))
+    .find((file) => fs.existsSync(file));
+}
 
 function getNewsSyncStatePath() {
   return path.join(app.getPath('userData'), 'news-source-sync.json');
@@ -57,8 +61,11 @@ async function readLastNewsSnapshot() {
 // 읽는다. 카테고리, 실제 기사 URL, 발행일이 이미 정확히 들어있어서 문서를
 // 직접 파싱해 제목/링크를 추측할 필요가 없다.
 async function collectRecentNewsItems() {
-  if (!fs.existsSync(dashboardDataPath)) {
-    return { items: [], snapshotId: '', skipped: false };
+  const dashboardDataPath = findDashboardDataPath();
+  // 뉴스 폴더가 없는 PC에서 빈 목록을 올리면 서버에 있던 뉴스가 모두 지워지므로
+  // 동기화를 건너뛴다.
+  if (!dashboardDataPath) {
+    return { items: [], snapshotId: '', skipped: true };
   }
   const stat = await fs.promises.stat(dashboardDataPath);
   const snapshotId = `${appUrl}:${NEWS_SYNC_DAYS}d:${stat.size}:${stat.mtimeMs}`;
