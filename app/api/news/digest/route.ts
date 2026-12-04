@@ -70,6 +70,14 @@ export async function POST(request: Request) {
         url: safeHttpUrl(item.url),
       }));
     const existing = await readNewsDigest();
+    // 뉴스 폴더가 없는 PC의 옛 데스크톱 앱은 빈 목록을 보낸다. 그대로 저장하면
+    // 모든 팀의 자동 수집 뉴스가 지워지므로 기존 목록을 유지한다.
+    if (!incoming.length) {
+      return Response.json(
+        { items: existing },
+        { headers: { 'cache-control': 'private, no-store, max-age=0' } },
+      );
+    }
     const manualItems = existing.filter(
       (item) => !item.id.startsWith(DIGEST_ID_PREFIX),
     );
