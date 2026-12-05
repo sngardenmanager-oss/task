@@ -61,6 +61,7 @@ async function readLastNewsSnapshot() {
 // 읽는다. 카테고리, 실제 기사 URL, 발행일이 이미 정확히 들어있어서 문서를
 // 직접 파싱해 제목/링크를 추측할 필요가 없다.
 async function collectRecentNewsItems() {
+  if (!isNewsManagerPc()) return { items: [], snapshotId: '', skipped: true };
   const dashboardDataPath = findDashboardDataPath();
   // 뉴스 폴더가 없는 PC에서 빈 목록을 올리면 서버에 있던 뉴스가 모두 지워지므로
   // 동기화를 건너뛴다.
@@ -112,6 +113,18 @@ ipcMain.handle('news:collect-recent', async () => {
     return { items: [], snapshotId: '', skipped: false, error: String(error) };
   }
 });
+
+// 뉴스 관리(자동 동기화·문서 가져오기·수정·삭제)는 뉴스 크롤러 폴더가 있는 PC에서만 연다.
+// 배포한 다른 PC의 앱에는 이 폴더가 없으므로 뉴스는 보기만 된다.
+// 크롤러 폴더 없이 관리 PC로 쓰려면 SNOOPY_NEWS_MANAGER=1 환경변수를 켠다.
+function isNewsManagerPc() {
+  if (process.env.SNOOPY_NEWS_MANAGER === '0') return false;
+  return process.env.SNOOPY_NEWS_MANAGER === '1' || Boolean(findDashboardDataPath());
+}
+
+ipcMain.handle('news:is-manager', () => isNewsManagerPc());
+
+ipcMain.handle('app:version', () => app.getVersion());
 
 ipcMain.handle('news:mark-synced', async (_event, snapshotId) => {
   if (typeof snapshotId !== 'string' || !snapshotId) return false;

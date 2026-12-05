@@ -56,8 +56,8 @@ execFileSync(
   process.execPath,
   [
     path.join(projectRoot, 'node_modules/electron-builder/out/cli/cli.js'),
+    // package.json의 win.target(설치파일 nsis + 단일 실행파일 portable)을 그대로 쓴다.
     '--win',
-    'portable',
   ],
   { cwd: appDirectory, stdio: 'inherit' },
 );

@@ -729,6 +729,9 @@ export default function WorkCalendarApp({
   const selectedDateRef = useRef(selectedDate);
   const selectedTimeRef = useRef(selectedTime);
   const collectingDesktopNews = useRef(false);
+  // 뉴스 관리 PC(뉴스 크롤러 폴더가 있는 데스크톱 앱 0.1.1 이상)에서만 뉴스 동기화·수정을 엽니다.
+  // 웹 브라우저와 배포한 다른 PC의 앱에서는 뉴스를 보기만 합니다.
+  const [newsManagerPc, setNewsManagerPc] = useState(false);
   const newsFullyLoaded = useRef(false);
   const newsLoadingFull = useRef(false);
 
@@ -1109,8 +1112,21 @@ export default function WorkCalendarApp({
   }, [accessToken, onSignOut]);
 
   useEffect(() => {
+    let alive = true;
+    void window.snoopyDesktop?.isNewsManager?.()
+      .then((value) => {
+        if (alive) setNewsManagerPc(value === true);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
     if (
       actor.role !== 'admin' ||
+      !newsManagerPc ||
       !window.snoopyDesktop ||
       collectingDesktopNews.current
     )
@@ -1151,7 +1167,7 @@ export default function WorkCalendarApp({
       newsFullyLoaded.current = true;
       setNewsItems(digestResult.items ?? []);
     })().catch(() => setToast('관광뉴스 자동 동기화를 완료하지 못했습니다.'));
-  }, [accessToken, actor.role, onSignOut]);
+  }, [accessToken, actor.role, newsManagerPc, onSignOut]);
 
   const selectedTask =
     data.tasks.find((task) => task.id === selectedTaskId) ?? null;
@@ -2531,7 +2547,8 @@ export default function WorkCalendarApp({
           {view === 'news' && (
             <NewsView
               news={newsItems}
-              isAdmin={isAdmin}
+              isAdmin={isAdmin && newsManagerPc}
+              viewOnlyNotice={isAdmin && !newsManagerPc}
               onImport={importNewsFiles}
               onEdit={editNewsItem}
               onDelete={deleteNewsItem}
@@ -5097,12 +5114,16 @@ function groupNewsByCategory(items: NewsItem[]) {
 function NewsView({
   news,
   isAdmin,
+  viewOnlyNotice = false,
   onImport,
   onEdit,
   onDelete,
 }: {
   news: NewsItem[];
+  /** 뉴스 관리 권한(관리자이면서 뉴스 관리 PC) */
   isAdmin: boolean;
+  /** 관리자인데 뉴스 관리 PC가 아닐 때 안내 */
+  viewOnlyNotice?: boolean;
   onImport: (files: FileList | null) => void;
   onEdit: (item: NewsItem) => void;
   onDelete: (item: NewsItem) => void;
@@ -5117,6 +5138,7 @@ function NewsView({
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-[#748078]">
           최근 {NEWS_RECENT_DAYS}일 이내 {groups.length}개 카테고리에서 {recent.length}건
+          {viewOnlyNotice && ' · 뉴스 수정·가져오기는 뉴스 관리 PC에서만 할 수 있습니다.'}
         </p>
         {isAdmin && (
           <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl bg-[#2f6b4f] px-4 text-sm font-bold text-white">

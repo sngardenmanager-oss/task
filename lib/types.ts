@@ -236,6 +236,9 @@ declare global {
         error?: string;
       }>;
       markNewsSynced: (snapshotId: string) => Promise<boolean>;
+      /** 0.1.1 이상 데스크톱 앱에만 있음. 없으면(옛 앱·웹) 뉴스 관리 PC가 아닌 것으로 봅니다. */
+      isNewsManager?: () => Promise<boolean>;
+      getAppVersion?: () => Promise<string>;
     };
   }
 

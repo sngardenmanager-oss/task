@@ -1,6 +1,6 @@
 {
   "name": "snoopy-work-calendar",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "engines": {
     "node": ">=22.13.0"
@@ -33,9 +33,28 @@
     ],
     "win": {
       "target": [
+        "nsis",
         "portable"
       ],
-      "icon": "desktop/icon.ico",
+      "icon": "desktop/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "스누피가든 업무캘린더",
+      "uninstallDisplayName": "스누피가든 업무캘린더",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "language": "1042",
+      "installerLanguages": [
+        "ko_KR"
+      ],
+      "artifactName": "스누피가든-업무캘린더-설치-${version}.${ext}"
+    },
+    "portable": {
       "artifactName": "스누피가든-업무캘린더-${version}.${ext}"
     }
   },

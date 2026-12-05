@@ -5,6 +5,9 @@ contextBridge.exposeInMainWorld('snoopyDesktop', {
   markNewsSynced: (snapshotId) =>
     ipcRenderer.invoke('news:mark-synced', snapshotId),
   refocusWindow: () => ipcRenderer.send('window:refocus'),
+  // 이 PC가 뉴스 관리 PC인지(뉴스 크롤러 폴더가 있는지). 아니면 뉴스는 보기만 된다.
+  isNewsManager: () => ipcRenderer.invoke('news:is-manager'),
+  getAppVersion: () => ipcRenderer.invoke('app:version'),
 });
 
 // Windows에서 confirm/alert/prompt 창이 닫힌 뒤 화면이 키보드·마우스 입력을
